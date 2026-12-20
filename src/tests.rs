@@ -520,3 +520,87 @@ fn date_plus_minus_numeric_is_cast_to_integer() {
         assert_eq!(ty, FieldType::Date, "{expr}");
     }
 }
+
+fn postgres_sql(expr: &str) -> String {
+    let cx = TestTranslator;
+    let parse_tree = parser::parse(expr).unwrap();
+    let (tree, _) = cx.translate(&parse_tree).unwrap();
+    format!("{}", Printer::new(tree, PrinterConfig::default()))
+}
+
+/// dBASE's TRIM removes trailing blanks only, as RTRIM does: a right-justified
+///  key such as '    1305' keeps its leading blanks. ALLTRIM removes both.
+#[test]
+fn trim_is_trailing_only() {
+    const ID: &str = r#"RPAD(COALESCE("ID", ''), 10, ' ')"#;
+    assert_eq!(postgres_sql("TRIM(ID)"), format!("RTRIM({ID})"));
+    assert_eq!(postgres_sql("RTRIM(ID)"), format!("RTRIM({ID})"));
+    assert_eq!(postgres_sql("LTRIM(ID)"), format!("LTRIM({ID})"));
+    assert_eq!(postgres_sql("ALLTRIM(ID)"), format!("TRIM({ID})"));
+    assert_eq!(
+        postgres_sql("TRIM('    1305    ')"),
+        "RTRIM('    1305    ')"
+    );
+}
+
+/// Comparing a trim with a trimmed blank (`Trim(x)=Trim(" ")`, the EXTERNALID tags'
+///  `alltrim(externalid) <> alltrim(' ')`), in either order, tests whether the
+///  trimmed value is empty, as in CodeBase. ALLTRIM and LTRIM used to compare
+///  with SUBSTR(TRIM(' '),1,n) and were false for every row.
+#[test]
+fn trim_blank_comparison() {
+    const ID: &str = r#"RPAD(COALESCE("ID", ''), 10, ' ')"#;
+    for (expr, sql) in [
+        (r#"Trim(ID)=Trim( " " )"#, format!("(RTRIM({ID})='')")),
+        (r#"Trim(ID)<>Trim( " " )"#, format!("(RTRIM({ID})!='')")),
+        ("alltrim(ID) <> alltrim(' ')", format!("(TRIM({ID})!='')")),
+        ("ALLTRIM(ID) = ALLTRIM(' ')", format!("(TRIM({ID})='')")),
+        ("LTRIM(ID) <> LTRIM(' ')", format!("(LTRIM({ID})!='')")),
+        ("TRIM(' ') = TRIM(ID)", format!("(RTRIM({ID})='')")),
+        ("ALLTRIM('   ') <> ALLTRIM(ID)", format!("(TRIM({ID})!='')")),
+        ("TRIM(ID) = LTRIM(' ')", format!("(RTRIM({ID})='')")),
+    ] {
+        assert_eq!(postgres_sql(expr), sql, "{expr}");
+    }
+}
+
+/// Only a trim compared with a trimmed literal of blanks is a blank test
+#[test]
+fn trim_comparison_not_blank_test() {
+    const ID: &str = r#"RPAD(COALESCE("ID", ''), 10, ' ')"#;
+    // a trimmed non-blank literal
+    assert_eq!(
+        postgres_sql("TRIM(ID) = TRIM('A ')"),
+        format!("(RTRIM({ID})=RTRIM('A '))")
+    );
+    // an untrimmed blank literal
+    assert!(!postgres_sql("ALLTRIM(ID) = ' '").contains("=''"));
+}
+
+/// A field compared with a trimmed blank compares its first character with a NUL
+#[test]
+fn field_vs_trimmed_blank() {
+    assert_eq!(postgres_sql("ID = TRIM(' ')"), "FALSE");
+    assert_eq!(postgres_sql("ALLTRIM('  ') <> ID"), "TRUE");
+    // any text with no trim in it
+    assert_eq!(postgres_sql("UPPER(ID) = TRIM(' ')"), "FALSE");
+    assert_eq!(postgres_sql("ID + L_NAME <> LTRIM(' ')"), "TRUE");
+    assert_eq!(postgres_sql("' ' = TRIM(' ')"), "FALSE");
+    // a trim inside can start with its NULs, and empty text compares nothing
+    for expr in [
+        "UPPER(TRIM(ID)) = TRIM(' ')",
+        "'' = TRIM(' ')",
+        "A = TRIM(' ')",
+    ] {
+        assert!(
+            !["FALSE", "TRUE"].contains(&postgres_sql(expr).as_str()),
+            "{expr}"
+        );
+    }
+    // an unknown field is still an error
+    let cx = crate::translate::postgres::Translator {
+        field_lookup: |_: Option<&str>, _: &str| Err("no such field".to_string()),
+    };
+    let parse_tree = parser::parse("NOSUCH = TRIM(' ')").unwrap();
+    assert!(cx.translate(&parse_tree).is_err());
+}

@@ -475,6 +475,9 @@ pub fn translate_binary_op<'field_lookup, 'parse>(
     dst_tree: &mut SQLTree<'field_lookup, 'parse>,
     cx: &'field_lookup impl TranslationContext,
 ) -> ExpResult<'field_lookup, 'parse> {
+    if let Some(blank_test) = postgres::translate_blank_test(cx, l, op, r, src_tree, dst_tree) {
+        return blank_test;
+    }
     let (translated_l, ty) = default_translate(l, src_tree, dst_tree, cx)?;
     match (op, ty) {
         (
@@ -769,5 +772,43 @@ mod tests {
             r#"COALESCE((SUBSTR(TRIM('20260810'),1,4) || '-' || SUBSTR(TRIM('20260810'),5,2) || '-' || SUBSTR(TRIM('20260810'),7,2)),'0001-01-01')"#,
             sql
         );
+    }
+
+    /// TRIM removes trailing blanks only, as in Postgres (RTRIM)
+    #[test]
+    fn sqlite_trim_is_trailing_only() {
+        let translator = SqliteTranslator {
+            field_lookup: |_alias, _name| Ok((Cow::from("INVOICE"), FieldType::Character(15))),
+        };
+        use crate::to_sql::{Printer, PrinterConfig, SqlitePrinterContext};
+        let sql = |input: &str| {
+            let pt = crate::parse(input).expect("parses");
+            let (res, _) = translator.translate(&pt).expect("translates");
+            let p = Printer::new(
+                res,
+                PrinterConfig {
+                    context: Box::new(SqlitePrinterContext { pad_strings: false }),
+                },
+            );
+            format!("{p}")
+        };
+        assert_eq!(sql("TRIM(INVOICE)"), r#"RTRIM("INVOICE")"#);
+        assert_eq!(sql("ALLTRIM(INVOICE)"), r#"TRIM("INVOICE")"#);
+        // blank tests, which were constant
+        assert_eq!(
+            sql(r#"Trim(INVOICE)=Trim( " " )"#),
+            r#"(RTRIM("INVOICE")='')"#
+        );
+        assert_eq!(
+            sql("alltrim(INVOICE) <> alltrim(' ')"),
+            r#"(TRIM("INVOICE")!='')"#
+        );
+        assert_eq!(
+            sql("LTRIM(' ') = LTRIM(INVOICE)"),
+            r#"(LTRIM("INVOICE")='')"#
+        );
+        // a field against a trimmed blank
+        assert_eq!(sql("INVOICE = TRIM(' ')"), "FALSE");
+        assert_eq!(sql("TRIM(' ') <> INVOICE"), "TRUE");
     }
 }
