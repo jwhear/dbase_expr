@@ -543,17 +543,38 @@ fn trim_is_trailing_only() {
     );
 }
 
-/// The blank tests tag filters use (`Trim(x)=Trim(" ")`) select the same rows
-///  whichever end is trimmed
+/// Comparing a trim with a trimmed blank (`Trim(x)=Trim(" ")`, the EXTERNALID tags'
+///  `alltrim(externalid) <> alltrim(' ')`), in either order, tests whether the
+///  trimmed value is empty, as in CodeBase. ALLTRIM and LTRIM used to compare
+///  with SUBSTR(TRIM(' '),1,n) and were false for every row.
 #[test]
 fn trim_blank_comparison() {
     const ID: &str = r#"RPAD(COALESCE("ID", ''), 10, ' ')"#;
+    for (expr, sql) in [
+        (r#"Trim(ID)=Trim( " " )"#, format!("(RTRIM({ID})='')")),
+        (r#"Trim(ID)<>Trim( " " )"#, format!("(RTRIM({ID})!='')")),
+        ("alltrim(ID) <> alltrim(' ')", format!("(TRIM({ID})!='')")),
+        ("ALLTRIM(ID) = ALLTRIM(' ')", format!("(TRIM({ID})='')")),
+        ("LTRIM(ID) <> LTRIM(' ')", format!("(LTRIM({ID})!='')")),
+        ("TRIM(' ') = TRIM(ID)", format!("(RTRIM({ID})='')")),
+        ("ALLTRIM('   ') <> ALLTRIM(ID)", format!("(TRIM({ID})!='')")),
+        ("TRIM(ID) = LTRIM(' ')", format!("(RTRIM({ID})='')")),
+    ] {
+        assert_eq!(postgres_sql(expr), sql, "{expr}");
+    }
+}
+
+/// Only a trim compared with a trimmed literal of blanks is a blank test
+#[test]
+fn trim_comparison_not_blank_test() {
+    const ID: &str = r#"RPAD(COALESCE("ID", ''), 10, ' ')"#;
+    // a trimmed non-blank literal
     assert_eq!(
-        postgres_sql(r#"Trim(ID)=Trim( " " )"#),
-        format!("(RTRIM({ID})=RTRIM(' '))")
+        postgres_sql("TRIM(ID) = TRIM('A ')"),
+        format!("(RTRIM({ID})=RTRIM('A '))")
     );
-    assert_eq!(
-        postgres_sql(r#"Trim(ID)<>Trim( " " )"#),
-        format!("(RTRIM({ID})!=RTRIM(' '))")
-    );
+    // an untrimmed blank literal
+    assert!(!postgres_sql("ALLTRIM(ID) = ' '").contains("=''"));
+    // a field compared with a trimmed blank
+    assert!(!postgres_sql("ID = TRIM(' ')").contains("=''"));
 }

@@ -589,6 +589,9 @@ pub fn translate_binary_op<'parse, 'field_lookup, T: TranslationContext>(
     src_tree: &'parse crate::parser::ParseTree<'parse>,
     dst_tree: &mut SQLTree<'field_lookup, 'parse>,
 ) -> ExpResult<'field_lookup, 'parse> {
+    if let Some(blank_test) = translate_blank_test(cx, ast_l, op, r, src_tree, dst_tree) {
+        return blank_test;
+    }
     let (l, ty) = translate_expr(ast_l, src_tree, dst_tree, cx)?;
     translate_binary_op_right(cx, ast_l, l, ty, op, r, src_tree, dst_tree)
 }
@@ -1011,4 +1014,65 @@ fn is_trim(ast_l: &parser::Expression) -> bool {
         parser::Expression::FunctionCall { name, .. }
             if *name == crate::codebase_functions::CodebaseFunction::TRIM
     )
+}
+
+/// A call of TRIM, LTRIM, ALLTRIM or RTRIM
+fn is_trim_call(expr: &parser::Expression) -> bool {
+    matches!(
+        expr,
+        parser::Expression::FunctionCall {
+            name: F::TRIM | F::LTRIM | F::ALLTRIM | F::RTRIM,
+            ..
+        }
+    )
+}
+
+/// A trim of a literal that is all blanks, like `TRIM(' ')` or `ALLTRIM(" ")`
+fn is_trimmed_blank(expr: &parser::Expression, src_tree: &parser::ParseTree) -> bool {
+    let parser::Expression::FunctionCall { args, .. } = expr else {
+        return false;
+    };
+    is_trim_call(expr)
+        && matches!(
+            src_tree.get_args(args),
+            [arg] if matches!(
+                src_tree.get_expr(*arg),
+                Some(parser::Expression::StringLiteral(s)) if !s.is_empty() && s.iter().all(|c| *c == b' ')
+            )
+        )
+}
+
+/// `TRIM(x) = TRIM(' ')`, `ALLTRIM(x) <> ALLTRIM(' ')` and the like, in either order: whether
+///  the trimmed value is empty. CodeBase compares strings over the shorter of the two lengths,
+///  and a trim leaves NULs where it removed blanks, so the trimmed blank is a NUL that only an
+///  empty trimmed value starts with. Translated as `trimmed = ''` (or `!=`).
+pub fn translate_blank_test<'parse, 'field_lookup, T: TranslationContext>(
+    cx: &'field_lookup T,
+    ast_l: &'parse parser::Expression<'parse>,
+    op: &'parse parser::BinaryOp,
+    ast_r: &'parse parser::Expression<'parse>,
+    src_tree: &'parse crate::parser::ParseTree<'parse>,
+    dst_tree: &mut SQLTree<'field_lookup, 'parse>,
+) -> Option<ExpResult<'field_lookup, 'parse>> {
+    let op = match op {
+        parser::BinaryOp::Eq => BinaryOp::Eq,
+        parser::BinaryOp::Ne => BinaryOp::Ne,
+        _ => return None,
+    };
+    let trimmed = if is_trimmed_blank(ast_r, src_tree) && is_trim_call(ast_l) {
+        ast_l
+    } else if is_trimmed_blank(ast_l, src_tree) && is_trim_call(ast_r) {
+        ast_r
+    } else {
+        return None;
+    };
+    Some((|| {
+        let trimmed = translate_expr(trimmed, src_tree, dst_tree, cx)?.0;
+        let trimmed = dst_tree.push_expr(trimmed);
+        let empty = exps::empty_str(dst_tree);
+        ok(
+            Expression::BinaryOperator(trimmed, op, empty, Parenthesize::Yes),
+            FieldType::Logical,
+        )
+    })())
 }

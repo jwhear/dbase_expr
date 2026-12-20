@@ -475,6 +475,9 @@ pub fn translate_binary_op<'field_lookup, 'parse>(
     dst_tree: &mut SQLTree<'field_lookup, 'parse>,
     cx: &'field_lookup impl TranslationContext,
 ) -> ExpResult<'field_lookup, 'parse> {
+    if let Some(blank_test) = postgres::translate_blank_test(cx, l, op, r, src_tree, dst_tree) {
+        return blank_test;
+    }
     let (translated_l, ty) = default_translate(l, src_tree, dst_tree, cx)?;
     match (op, ty) {
         (
@@ -791,5 +794,18 @@ mod tests {
         };
         assert_eq!(sql("TRIM(INVOICE)"), r#"RTRIM("INVOICE")"#);
         assert_eq!(sql("ALLTRIM(INVOICE)"), r#"TRIM("INVOICE")"#);
+        // blank tests, which were constant
+        assert_eq!(
+            sql(r#"Trim(INVOICE)=Trim( " " )"#),
+            r#"(RTRIM("INVOICE")='')"#
+        );
+        assert_eq!(
+            sql("alltrim(INVOICE) <> alltrim(' ')"),
+            r#"(TRIM("INVOICE")!='')"#
+        );
+        assert_eq!(
+            sql("LTRIM(' ') = LTRIM(INVOICE)"),
+            r#"(LTRIM("INVOICE")='')"#
+        );
     }
 }

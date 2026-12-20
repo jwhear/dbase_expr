@@ -46,6 +46,14 @@ impl PartialEq for Value {
                 //codebase quirk: a starts-with with a blank string would always be true, but it's not. it doesn't use starts-with in this scenario
                 cmp(l.as_str(), r, &BinaryOp::Eq)
             }
+            // A trim leaves NULs where it removed blanks, so an all-blank value trimmed to nothing
+            //  (`TRIM(' ')`, or a blank field's TRIM) starts with a NUL, which only an empty
+            //  trimmed value matches: `TRIM(' ') = TRIM(x)` is a blank test, as it is the other way round
+            (Self::FixedLenStr(l, l_len, true), Self::FixedLenStr(r, _, _) | Self::Str(r))
+                if l.is_empty() && *l_len > 0 =>
+            {
+                r.is_empty()
+            }
             (Self::FixedLenStr(l, l_len, _), Self::FixedLenStr(r, _, _) | Self::Str(r)) => {
                 let l_adjusted = with_len(l, r.len()); //trims l to the length of r,effectively turning it into a starts-with
                 //pad them both out now to the len of l (or trim if for some reason it's longer)
@@ -1026,6 +1034,23 @@ mod tests {
             eval(r#"iif(.t.,'', '.' + ALLTRIM('  '))"#),
             Ok(Value::FixedLenStr("   ".to_string(), 3, false)) // should be the longest possible length
         );
+    }
+
+    /// A trim compared with a trimmed blank tests for blank, in either order (checked
+    ///  against CodeBase): the trim leaves NULs, not blanks, where it removed them
+    #[test]
+    fn trim_blank_test_either_order() {
+        for (expr, expected) in [
+            ("TRIM('  AB  ') = TRIM(' ')", false),
+            ("TRIM(' ') = TRIM('  AB  ')", false),
+            ("TRIM(' ') <> TRIM('  AB  ')", true),
+            ("TRIM(' ') = TRIM('     ')", true),
+            ("ALLTRIM(' ') = ALLTRIM('  AB')", false),
+            ("ALLTRIM('  AB') <> ALLTRIM(' ')", true),
+            ("TRIM('    ') = ' '", false),
+        ] {
+            assert_eq!(eval(expr), Ok(Value::Bool(expected)), "{expr}");
+        }
     }
 
     #[test]
