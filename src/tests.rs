@@ -582,4 +582,25 @@ fn trim_comparison_not_blank_test() {
 fn field_vs_trimmed_blank() {
     assert_eq!(postgres_sql("ID = TRIM(' ')"), "FALSE");
     assert_eq!(postgres_sql("ALLTRIM('  ') <> ID"), "TRUE");
+    // any text with no trim in it
+    assert_eq!(postgres_sql("UPPER(ID) = TRIM(' ')"), "FALSE");
+    assert_eq!(postgres_sql("ID + L_NAME <> LTRIM(' ')"), "TRUE");
+    assert_eq!(postgres_sql("' ' = TRIM(' ')"), "FALSE");
+    // a trim inside can start with its NULs, and empty text compares nothing
+    for expr in [
+        "UPPER(TRIM(ID)) = TRIM(' ')",
+        "'' = TRIM(' ')",
+        "A = TRIM(' ')",
+    ] {
+        assert!(
+            !["FALSE", "TRUE"].contains(&postgres_sql(expr).as_str()),
+            "{expr}"
+        );
+    }
+    // an unknown field is still an error
+    let cx = crate::translate::postgres::Translator {
+        field_lookup: |_: Option<&str>, _: &str| Err("no such field".to_string()),
+    };
+    let parse_tree = parser::parse("NOSUCH = TRIM(' ')").unwrap();
+    assert!(cx.translate(&parse_tree).is_err());
 }
