@@ -807,5 +807,8 @@ mod tests {
             sql("LTRIM(' ') = LTRIM(INVOICE)"),
             r#"(LTRIM("INVOICE")='')"#
         );
+        // a field against a trimmed blank
+        assert_eq!(sql("INVOICE = TRIM(' ')"), "FALSE");
+        assert_eq!(sql("TRIM(' ') <> INVOICE"), "TRUE");
     }
 }

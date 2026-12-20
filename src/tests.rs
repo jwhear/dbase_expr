@@ -575,6 +575,11 @@ fn trim_comparison_not_blank_test() {
     );
     // an untrimmed blank literal
     assert!(!postgres_sql("ALLTRIM(ID) = ' '").contains("=''"));
-    // a field compared with a trimmed blank
-    assert!(!postgres_sql("ID = TRIM(' ')").contains("=''"));
+}
+
+/// A field compared with a trimmed blank compares its first character with a NUL
+#[test]
+fn field_vs_trimmed_blank() {
+    assert_eq!(postgres_sql("ID = TRIM(' ')"), "FALSE");
+    assert_eq!(postgres_sql("ALLTRIM('  ') <> ID"), "TRUE");
 }

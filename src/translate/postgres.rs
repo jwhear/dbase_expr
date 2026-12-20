@@ -1045,7 +1045,9 @@ fn is_trimmed_blank(expr: &parser::Expression, src_tree: &parser::ParseTree) -> 
 /// `TRIM(x) = TRIM(' ')`, `ALLTRIM(x) <> ALLTRIM(' ')` and the like, in either order: whether
 ///  the trimmed value is empty. CodeBase compares strings over the shorter of the two lengths,
 ///  and a trim leaves NULs where it removed blanks, so the trimmed blank is a NUL that only an
-///  empty trimmed value starts with. Translated as `trimmed = ''` (or `!=`).
+///  empty trimmed value starts with. Translated as `trimmed = ''` (or `!=`). A field compared
+///  with a trimmed blank, as in `ID = TRIM(' ')`, compares its first character with that NUL,
+///  which no field has: it's false for every record (true for `<>`).
 pub fn translate_blank_test<'parse, 'field_lookup, T: TranslationContext>(
     cx: &'field_lookup T,
     ast_l: &'parse parser::Expression<'parse>,
@@ -1059,6 +1061,15 @@ pub fn translate_blank_test<'parse, 'field_lookup, T: TranslationContext>(
         parser::BinaryOp::Ne => BinaryOp::Ne,
         _ => return None,
     };
+    let is_field = |e: &parser::Expression| matches!(e, parser::Expression::Field { .. });
+    if (is_trimmed_blank(ast_r, src_tree) && is_field(ast_l))
+        || (is_trimmed_blank(ast_l, src_tree) && is_field(ast_r))
+    {
+        return Some(ok(
+            Expression::BoolLiteral(matches!(op, BinaryOp::Ne)),
+            FieldType::Logical,
+        ));
+    }
     let trimmed = if is_trimmed_blank(ast_r, src_tree) && is_trim_call(ast_l) {
         ast_l
     } else if is_trimmed_blank(ast_l, src_tree) && is_trim_call(ast_r) {

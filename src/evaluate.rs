@@ -39,6 +39,14 @@ pub enum Value {
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            // A trimmed blank is a NUL (see below), which no untrimmed value starts with:
+            //  `ID = TRIM(' ')` is false whatever ID holds
+            (Self::FixedLenStr(_, l_len, false), Self::FixedLenStr(r, r_len, true))
+            | (Self::FixedLenStr(r, r_len, true), Self::FixedLenStr(_, l_len, false))
+                if r.is_empty() && *r_len > 0 && *l_len > 0 =>
+            {
+                false
+            }
             (
                 Self::FixedLenStr(l, _, _) | Self::Str(l),
                 Self::FixedLenStr(r, _, _) | Self::Str(r),
@@ -1048,6 +1056,10 @@ mod tests {
             ("ALLTRIM(' ') = ALLTRIM('  AB')", false),
             ("ALLTRIM('  AB') <> ALLTRIM(' ')", true),
             ("TRIM('    ') = ' '", false),
+            // an untrimmed value against a trimmed blank, blank or not
+            ("'  AB' = TRIM(' ')", false),
+            ("'    ' = TRIM(' ')", false),
+            ("ALLTRIM(' ') <> '    '", true),
         ] {
             assert_eq!(eval(expr), Ok(Value::Bool(expected)), "{expr}");
         }
