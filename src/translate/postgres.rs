@@ -238,16 +238,18 @@ pub fn translate_fn_call<'parse, 'field_lookup>(
     }
 
     match name {
-        // ALLTRIM(x) => TRIM(x)
+        // ALLTRIM(x) => TRIM(x), both ends
+        // TRIM(x) => RTRIM(x): dBASE's TRIM removes trailing blanks only, like RTRIM,
+        //  so a right-justified key such as '    1305' keeps its leading blanks
         F::ALLTRIM | F::LTRIM | F::RTRIM | F::TRIM => {
             let ty = match argtype(0)? {
                 FieldType::Character(l) => FieldType::Character(l),
                 _ => FieldType::Memo,
             };
             let name = match name {
-                F::ALLTRIM | F::TRIM => "TRIM",
+                F::ALLTRIM => "TRIM",
                 F::LTRIM => "LTRIM",
-                F::RTRIM => "RTRIM",
+                F::RTRIM | F::TRIM => "RTRIM",
                 _ => unreachable!(),
             };
             let expr = Expression::FunctionCall {

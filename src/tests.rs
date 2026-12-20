@@ -520,3 +520,40 @@ fn date_plus_minus_numeric_is_cast_to_integer() {
         assert_eq!(ty, FieldType::Date, "{expr}");
     }
 }
+
+fn postgres_sql(expr: &str) -> String {
+    let cx = TestTranslator;
+    let parse_tree = parser::parse(expr).unwrap();
+    let (tree, _) = cx.translate(&parse_tree).unwrap();
+    format!("{}", Printer::new(tree, PrinterConfig::default()))
+}
+
+/// dBASE's TRIM removes trailing blanks only, as RTRIM does: a right-justified
+///  key such as '    1305' keeps its leading blanks. ALLTRIM removes both.
+#[test]
+fn trim_is_trailing_only() {
+    const ID: &str = r#"RPAD(COALESCE("ID", ''), 10, ' ')"#;
+    assert_eq!(postgres_sql("TRIM(ID)"), format!("RTRIM({ID})"));
+    assert_eq!(postgres_sql("RTRIM(ID)"), format!("RTRIM({ID})"));
+    assert_eq!(postgres_sql("LTRIM(ID)"), format!("LTRIM({ID})"));
+    assert_eq!(postgres_sql("ALLTRIM(ID)"), format!("TRIM({ID})"));
+    assert_eq!(
+        postgres_sql("TRIM('    1305    ')"),
+        "RTRIM('    1305    ')"
+    );
+}
+
+/// The blank tests tag filters use (`Trim(x)=Trim(" ")`) select the same rows
+///  whichever end is trimmed
+#[test]
+fn trim_blank_comparison() {
+    const ID: &str = r#"RPAD(COALESCE("ID", ''), 10, ' ')"#;
+    assert_eq!(
+        postgres_sql(r#"Trim(ID)=Trim( " " )"#),
+        format!("(RTRIM({ID})=RTRIM(' '))")
+    );
+    assert_eq!(
+        postgres_sql(r#"Trim(ID)<>Trim( " " )"#),
+        format!("(RTRIM({ID})!=RTRIM(' '))")
+    );
+}

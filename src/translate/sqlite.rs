@@ -770,4 +770,26 @@ mod tests {
             sql
         );
     }
+
+    /// TRIM removes trailing blanks only, as in Postgres (RTRIM)
+    #[test]
+    fn sqlite_trim_is_trailing_only() {
+        let translator = SqliteTranslator {
+            field_lookup: |_alias, _name| Ok((Cow::from("INVOICE"), FieldType::Character(15))),
+        };
+        use crate::to_sql::{Printer, PrinterConfig, SqlitePrinterContext};
+        let sql = |input: &str| {
+            let pt = crate::parse(input).expect("parses");
+            let (res, _) = translator.translate(&pt).expect("translates");
+            let p = Printer::new(
+                res,
+                PrinterConfig {
+                    context: Box::new(SqlitePrinterContext { pad_strings: false }),
+                },
+            );
+            format!("{p}")
+        };
+        assert_eq!(sql("TRIM(INVOICE)"), r#"RTRIM("INVOICE")"#);
+        assert_eq!(sql("ALLTRIM(INVOICE)"), r#"TRIM("INVOICE")"#);
+    }
 }
