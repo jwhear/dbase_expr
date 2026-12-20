@@ -15,3 +15,9 @@ Codebase will parse a number from nothing but a sign (`-` or `+`) or nothing but
 This crate now allows parsing a number from nothing but a `.` but evaluating with stacked negation should still be an error.
 
 Codebase expressions which are not compliant should always result in parse errors.
+
+
+## A field compared with a trimmed blank
+Codebase compares strings over the shorter of the two declared lengths, and `TRIM(' ')` is one NUL. So `ID = TRIM(' ')`, with `ID` untrimmed, compares the first byte of `ID` with a NUL, and is false for every record, blank or not.
+
+The evaluator treats it as a blank test of `ID`, and the Postgres and SQLite translations compare `ID` with an empty prefix, which is true for every record. Nothing we know of uses this form: a blank test is written with both sides trimmed (`TRIM(ID) = TRIM(' ')`), which all three agree on.
